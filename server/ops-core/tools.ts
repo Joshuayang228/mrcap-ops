@@ -16,7 +16,10 @@ import {
   inspectLocalRepoGit,
   type CollectOptions,
 } from './collectors.js'
+import { generateChannelDrafts, lintAiFlavor } from './content-ops.js'
 import { OpsDatabase } from './db.js'
+import { proposeWishlistRoute, syncGithubIssues, triageFeedbackWithAi } from './feedback-ops.js'
+import { auditWebsiteHealth, decideProposal, proposeSiteVersionSync } from './release-ops.js'
 import {
   loadWorkspaceEnv,
   readProductsRegistry,
@@ -155,6 +158,7 @@ async function buildBriefing(runtime: OpsRuntime): Promise<OpsBriefing> {
       totalDownloads,
       openIssues,
       driftCount,
+      pendingProposalCount: runtime.db.countPendingProposals(),
       draftCount: runtime.db.countOpenContentDrafts(),
       openFeedbackCount: runtime.db.countOpenFeedback(),
       siteTodayUv: latestSite?.todayUv ?? 0,
@@ -492,6 +496,279 @@ export const OPS_TOOLS: readonly OpsToolDefinition[] = [
       return {
         summary: `返回近期 ${items.length} 条审计记录`,
         data: { count: items.length, items },
+      }
+    },
+  },
+  // ==================== Phase 2：发版联动、官网巡检与审批队列 ====================
+  {
+    name: 'ops_audit_site',
+    title: '巡检官网静态资源与链接',
+    description: '扫描官网 index.html 及全部产品页引用的图片、样式和本地链接是否存在、有无空 img src，防止上线 404。',
+    access: 'read',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    async execute(runtime) {
+      const [workspace, registry] = await Promise.all([
+        readWorkspaceConfig(runtime.workspaceDir),
+        readProductsRegistry(runtime.workspaceDir),
+      ])
+      const report = await auditWebsiteHealth(workspace, registry.products)
+      return {
+        summary: `巡检 ${report.pagesChecked} 个页面、${report.assetsChecked} 处资源：${report.errorCount} 个错误，${report.warningCount} 个提醒`,
+        data: report,
+      }
+    },
+  },
+  {
+    name: 'ops_propose_site_sync',
+    title: '生成官网版本同步提案（Dry-run）',
+    description: '计算将某产品同步到目标版本所需的 products.json 与官网 HTML 变更 Diff，生成待审批提案（不直接改文件）。',
+    access: 'write_external',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        productId: { type: 'string', description: '产品 ID' },
+        targetVersion: { type: 'string', description: '目标版本号（如 v0.1.7）' },
+      },
+      required: ['productId', 'targetVersion'],
+      additionalProperties: false,
+    },
+    async execute(runtime, rawArgs) {
+      const { productId, targetVersion } = z.object({
+        productId: z.string().min(1),
+        targetVersion: z.string().min(1),
+      }).parse(rawArgs)
+      const proposal = await proposeSiteVersionSync(runtime, { productId, targetVersion, actor: 'ops-tool' })
+      return {
+        summary: `已生成待审批提案 ${proposal.id}：${proposal.title}`,
+        data: proposal,
+      }
+    },
+  },
+  {
+    name: 'ops_list_proposals',
+    title: '查看待审批与历史变更提案',
+    description: '列出由发版同步或反馈归档生成的 Dry-run Diff 变更提案。',
+    access: 'read',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['pending', 'executed', 'rejected', 'failed'] },
+        limit: { type: 'number' },
+      },
+      additionalProperties: false,
+    },
+    async execute(runtime, rawArgs) {
+      const filters = z.object({
+        status: z.enum(['pending', 'executed', 'rejected', 'failed']).optional(),
+        limit: z.number().int().min(1).max(100).optional(),
+      }).parse(rawArgs)
+      const items = runtime.db.listProposals(filters)
+      return {
+        summary: `查询到 ${items.length} 条变更提案`,
+        data: { count: items.length, items },
+      }
+    },
+  },
+  {
+    name: 'ops_decide_proposal',
+    title: '审批执行或拒绝变更提案',
+    description: '对 pending 状态的变更提案执行 approve（原子写入目标文件）或 reject（放弃变更）。',
+    access: 'write_external',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        proposalId: { type: 'string' },
+        decision: { type: 'string', enum: ['approve', 'reject'] },
+      },
+      required: ['proposalId', 'decision'],
+      additionalProperties: false,
+    },
+    async execute(runtime, rawArgs) {
+      const { proposalId, decision } = z.object({
+        proposalId: z.string().min(1),
+        decision: z.enum(['approve', 'reject']),
+      }).parse(rawArgs)
+      const result = await decideProposal(runtime, { proposalId, decision, actor: 'human-approval' })
+      return {
+        summary: decision === 'approve' ? `已批准并执行提案：${result.title}` : `已拒绝提案：${result.title}`,
+        data: result,
+      }
+    },
+  },
+  // ==================== Phase 3：AI 内容分发工厂 ====================
+  {
+    name: 'ops_generate_content',
+    title: 'AI 批量生成多渠道宣发草稿',
+    description: '读取产品信息、近期 Git 提交与工作区写作/去 AI 味规范，经 mrcap-llm 批量生成多平台差异化草稿并入库。',
+    access: 'write_local',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        productId: { type: 'string', description: '产品 ID' },
+        channels: { type: 'array', items: { type: 'string' }, description: '目标渠道列表，如 ["wechat-moments","jike","v2ex"]' },
+        topic: { type: 'string', description: '可选：本次宣发重点主题' },
+        releaseNotes: { type: 'string', description: '可选：补充更新说明' },
+      },
+      required: ['productId'],
+      additionalProperties: false,
+    },
+    async execute(runtime, rawArgs) {
+      const input = z.object({
+        productId: z.string().min(1),
+        channels: z.array(z.string().min(1)).optional().default(['wechat-moments', 'jike', 'github-release']),
+        topic: z.string().optional(),
+        releaseNotes: z.string().optional(),
+      }).parse(rawArgs)
+      const res = await generateChannelDrafts(runtime, input)
+      return {
+        summary: `已为 ${input.productId} 生成 ${res.items.length} 份渠道草稿`,
+        data: res,
+      }
+    },
+  },
+  {
+    name: 'ops_lint_content',
+    title: '检测文案 AI 味（零模型消耗）',
+    description: '使用确定性规则扫描文本中的对称套话与大厂黑话，返回分数和具体命中项。',
+    access: 'read',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: '待检测文案' },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+    async execute(_runtime, rawArgs) {
+      const { text } = z.object({ text: z.string().min(1) }).parse(rawArgs)
+      const result = lintAiFlavor(text)
+      return {
+        summary: result.passed ? `文案体检通过（${result.score} 分，零 AI 腔命中）` : `命中 ${result.hits.length} 处 AI 腔（${result.score} 分）`,
+        data: result,
+      }
+    },
+  },
+  {
+    name: 'ops_update_content_status',
+    title: '更新内容草稿状态与发布链接',
+    description: '将草稿标记为 approved 或 published，并可回填发布后的文章/动态链接。',
+    access: 'write_local',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        status: { type: 'string', enum: ['draft', 'approved', 'published'] },
+        publishUrl: { type: 'string' },
+      },
+      required: ['id', 'status'],
+      additionalProperties: false,
+    },
+    async execute(runtime, rawArgs) {
+      const { id, status, publishUrl } = z.object({
+        id: z.string().min(1),
+        status: ContentStatusSchema,
+        publishUrl: z.string().optional(),
+      }).parse(rawArgs)
+      const updated = runtime.db.updateContentStatus(id, status, publishUrl)
+      if (!updated) throw new Error(`未找到草稿：${id}`)
+      return {
+        summary: `草稿 ${updated.title} 已更新为 ${updated.status}`,
+        data: updated,
+      }
+    },
+  },
+  // ==================== Phase 4：反馈归口箱与每日简报 ====================
+  {
+    name: 'ops_sync_github_issues',
+    title: '拉取各仓库 GitHub Issues 进反馈箱',
+    description: '从已登记产品仓库拉取最新 Open Issues（过滤 PR 并按编号去重）写入统一反馈箱。',
+    access: 'write_local',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        productId: { type: 'string', description: '可选：仅拉取指定产品' },
+      },
+      additionalProperties: false,
+    },
+    async execute(runtime, rawArgs) {
+      const { productId } = z.object({ productId: z.string().optional() }).parse(rawArgs)
+      const res = await syncGithubIssues(runtime, productId)
+      return {
+        summary: `已同步 ${res.syncedCount} 条 GitHub Issues${res.errors.length ? `（${res.errors.length} 个仓库异常）` : ''}`,
+        data: res,
+      }
+    },
+  },
+  {
+    name: 'ops_triage_feedback',
+    title: 'AI 自动归类单条反馈并给回复建议',
+    description: '使用 mrcap-llm 对反馈做分类（bug/idea/praise/question）、提炼清晰标题与回复草稿。',
+    access: 'write_local',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        feedbackId: { type: 'string' },
+      },
+      required: ['feedbackId'],
+      additionalProperties: false,
+    },
+    async execute(runtime, rawArgs) {
+      const { feedbackId } = z.object({ feedbackId: z.string().min(1) }).parse(rawArgs)
+      const res = await triageFeedbackWithAi(runtime, feedbackId)
+      return {
+        summary: `已归类反馈为 [${res.item.category}]：${res.item.title}`,
+        data: res,
+      }
+    },
+  },
+  {
+    name: 'ops_propose_wishlist_route',
+    title: '生成反馈归档至目标仓库 wishlist 提案',
+    description: '生成向目标产品本地仓库 docs/wishlist.md 追加条目的 Dry-run 变更提案，须人工审批后才写入。',
+    access: 'write_external',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        feedbackId: { type: 'string' },
+      },
+      required: ['feedbackId'],
+      additionalProperties: false,
+    },
+    async execute(runtime, rawArgs) {
+      const { feedbackId } = z.object({ feedbackId: z.string().min(1) }).parse(rawArgs)
+      const proposal = await proposeWishlistRoute(runtime, { feedbackId, actor: 'ops-tool' })
+      return {
+        summary: `已生成 wishlist 归档提案 ${proposal.id}：${proposal.title}`,
+        data: proposal,
+      }
+    },
+  },
+  {
+    name: 'ops_daily_digest',
+    title: '生成每日运营 Markdown 简报',
+    description: '汇总当日官网 UV/PV、全线产品 Stars/下载量、版本漂移、待审批提案、内容草稿与未处理反馈，输出结构化 Markdown 日报。',
+    access: 'read',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    async execute(runtime) {
+      const b = await buildBriefing(runtime)
+      const day = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
+      const lines = [
+        `# 运营日报（${day}）— ${b.workspace.name}`,
+        '',
+        `- 官网流量：今日 **${b.summary.siteTodayUv} UV / ${b.summary.siteTodayPv} PV**（累计 ${b.summary.siteTotalUv} 人 · ${b.summary.siteTotalPv} 次）`,
+        `- 全线仓库：Stars **${b.summary.totalStars}** · 安装包总下载 **${b.summary.totalDownloads}** · 开放 Issues **${b.summary.openIssues}**`,
+        `- 待处理事项：版本漂移 **${b.summary.driftCount}** · 待审批提案 **${b.summary.pendingProposalCount}** · 内容草稿 **${b.summary.draftCount}** · 未处理反馈 **${b.summary.openFeedbackCount}**`,
+        '',
+        '## 产品状态一览',
+        ...b.products.map((p) => `- **${p.product.name}**：官网 ${p.product.siteVersion || '—'} / 最新 ${p.drift.latestReleaseTag || '—'}（${p.drift.note}）`),
+      ]
+      if (b.alerts.length > 0) {
+        lines.push('', '## 重点提醒', ...b.alerts.map((a) => `- [${a.level}] ${a.message}`))
+      }
+      const markdown = lines.join('\n')
+      return {
+        summary: `已生成 ${day} 运营日报`,
+        data: { day, markdown, summary: b.summary },
       }
     },
   },

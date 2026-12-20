@@ -21,8 +21,11 @@ import type {
   ProductMetricSnapshot,
   VersionDriftItem,
 } from '../shared/ops-types'
+import { ContentOpsTab } from './components/ContentOpsTab'
+import { FeedbackOpsTab } from './components/FeedbackOpsTab'
 import { OpsCopilotDrawer } from './components/OpsCopilotDrawer'
 import { OverviewTab } from './components/OverviewTab'
+import { ReleaseOpsTab } from './components/ReleaseOpsTab'
 import { SettingsModal } from './components/SettingsModal'
 import { ToolsAuditTab } from './components/ToolsAuditTab'
 
@@ -118,6 +121,8 @@ export function App() {
     }
   }
 
+  const pendingProposals = briefing?.summary.pendingProposalCount ?? 0
+
   return (
     <div
       className="flex min-h-dvh flex-col"
@@ -150,16 +155,25 @@ export function App() {
           }
         />
 
-        <TabStrip
-          label="运营中台主视图"
-          variant="underline"
-          activeId={activeTab}
-          onSelect={setActiveTab}
-          items={[
-            { id: 'overview', label: '总览驾驶舱' },
-            { id: 'tools', label: 'AI 工具与审计' },
-          ]}
-        />
+        <div className="shrink-0">
+          <TabStrip
+            label="运营中台主视图"
+            variant="underline"
+            activeId={activeTab}
+            onSelect={setActiveTab}
+            items={[
+              { id: 'overview', label: '总览驾驶舱' },
+              {
+                id: 'releases',
+                label: '发版与同步',
+                badge: pendingProposals > 0 ? <Badge tone="warning">{pendingProposals}</Badge> : undefined,
+              },
+              { id: 'content', label: '内容工厂' },
+              { id: 'feedback', label: '反馈归口箱' },
+              { id: 'tools', label: 'AI 工具与审计' },
+            ]}
+          />
+        </div>
 
         {loading ? (
           <div className="flex items-center justify-center py-16">
@@ -178,6 +192,16 @@ export function App() {
               syncingId={syncingId}
               onSyncOne={(id) => void handleSync(id)}
               onInspectProduct={(id) => void handleInspectProduct(id)}
+            />
+          ) : activeTab === 'releases' ? (
+            <ReleaseOpsTab briefing={briefing} onChanged={() => void loadAll()} />
+          ) : activeTab === 'content' ? (
+            <ContentOpsTab briefing={briefing} onChanged={() => void loadAll()} />
+          ) : activeTab === 'feedback' ? (
+            <FeedbackOpsTab
+              briefing={briefing}
+              onChanged={() => void loadAll()}
+              onOpenProposals={() => setActiveTab('releases')}
             />
           ) : (
             <ToolsAuditTab
@@ -238,7 +262,12 @@ export function App() {
         )}
       </Drawer>
 
-      <OpsCopilotDrawer open={copilotOpen} onClose={() => setCopilotOpen(false)} />
+      <OpsCopilotDrawer
+        open={copilotOpen}
+        onClose={() => setCopilotOpen(false)}
+        onChanged={() => void loadAll()}
+        onOpenReleases={() => setActiveTab('releases')}
+      />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   )

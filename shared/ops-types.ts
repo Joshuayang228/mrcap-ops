@@ -164,6 +164,72 @@ export interface OpsAlert {
   message: string
 }
 
+export type ProposalStatus = 'pending' | 'executed' | 'rejected' | 'failed'
+export type ProposalKind = 'site_version_sync' | 'wishlist_append'
+
+export interface ProposalFileChange {
+  filePath: string
+  label: string
+  before: string
+  after: string
+  diff: string
+}
+
+export interface OpsProposal {
+  id: string
+  createdAt: string
+  updatedAt: string
+  kind: ProposalKind
+  actor: string
+  productId: string
+  title: string
+  summary: string
+  changes: ProposalFileChange[]
+  status: ProposalStatus
+  executedAt: string
+  error: string
+}
+
+export interface SiteAuditIssue {
+  level: 'error' | 'warning'
+  page: string
+  code: string
+  message: string
+}
+
+export interface SiteAuditReport {
+  checkedAt: string
+  siteRoot: string
+  pagesChecked: number
+  assetsChecked: number
+  errorCount: number
+  warningCount: number
+  issues: SiteAuditIssue[]
+}
+
+export interface AiFlavorHit {
+  phrase: string
+  reason: string
+}
+
+export interface ContentLintResult {
+  score: number
+  passed: boolean
+  hits: AiFlavorHit[]
+}
+
+export interface CopilotToolTrace {
+  toolName: string
+  ok: boolean
+  summary: string
+}
+
+export interface CopilotAskResponse {
+  reply: string
+  traces: CopilotToolTrace[]
+  createdProposalIds: string[]
+}
+
 export interface OpsBriefing {
   generatedAt: string
   workspace: {
@@ -181,6 +247,7 @@ export interface OpsBriefing {
     totalDownloads: number
     openIssues: number
     driftCount: number
+    pendingProposalCount: number
     draftCount: number
     openFeedbackCount: number
     siteTodayUv: number

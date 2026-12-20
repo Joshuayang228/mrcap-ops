@@ -8,7 +8,11 @@ import type {
   FeedbackItem,
   FeedbackStatus,
   OpsAuditRecord,
+  OpsProposal,
   ProductMetricSnapshot,
+  ProposalFileChange,
+  ProposalKind,
+  ProposalStatus,
   SiteMetricSnapshot,
   ToolAccessLevel,
 } from '../../shared/ops-types.js'
@@ -86,6 +90,22 @@ CREATE TABLE IF NOT EXISTS feedback_items (
   external_url TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_updated ON feedback_items(updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS ops_proposals (
+  id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  product_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  changes_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  executed_at TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_proposals_status_time ON ops_proposals(status, updated_at DESC);
 `
 
 function toCstDay(iso: string): string {
@@ -443,6 +463,154 @@ export class OpsDatabase {
   countOpenFeedback(): number {
     const row = this.db.prepare("SELECT COUNT(*) AS n FROM feedback_items WHERE status IN ('new', 'triaged')").get() as { n: number }
     return Number(row?.n ?? 0)
+  }
+
+  countPendingProposals(): number {
+    const row = this.db.prepare("SELECT COUNT(*) AS n FROM ops_proposals WHERE status = 'pending'").get() as { n: number }
+    return Number(row?.n ?? 0)
+  }
+
+  createProposal(input: {
+    kind: ProposalKind
+    actor: string
+    productId: string
+    title: string
+    summary: string
+    changes: ProposalFileChange[]
+  }): OpsProposal {
+    const now = new Date().toISOString()
+    const id = `prop_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`
+    this.db.prepare(`
+      INSERT INTO ops_proposals (
+        id, created_at, updated_at, kind, actor, product_id, title, summary, changes_json, status, executed_at, error
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', '')
+    `).run(id, now, now, input.kind, input.actor, input.productId, input.title, input.summary, JSON.stringify(input.changes))
+    return {
+      id,
+      createdAt: now,
+      updatedAt: now,
+      kind: input.kind,
+      actor: input.actor,
+      productId: input.productId,
+      title: input.title,
+      summary: input.summary,
+      changes: input.changes,
+      status: 'pending',
+      executedAt: '',
+      error: '',
+    }
+  }
+
+  getProposal(id: string): OpsProposal | null {
+    const row = this.db.prepare('SELECT * FROM ops_proposals WHERE id = ?').get(id) as Record<string, unknown> | undefined
+    return row ? mapProposal(row) : null
+  }
+
+  listProposals(filters?: { status?: ProposalStatus; limit?: number }): OpsProposal[] {
+    const clauses: string[] = []
+    const params: (string | number)[] = []
+    if (filters?.status) {
+      clauses.push('status = ?')
+      params.push(filters.status)
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
+    params.push(filters?.limit ?? 40)
+    const rows = this.db.prepare(`SELECT * FROM ops_proposals ${where} ORDER BY updated_at DESC LIMIT ?`).all(...params) as Record<string, unknown>[]
+    return rows.map(mapProposal)
+  }
+
+  updateProposalStatus(id: string, status: ProposalStatus, error = ''): OpsProposal | null {
+    const now = new Date().toISOString()
+    const executedAt = status === 'executed' ? now : ''
+    this.db.prepare(`
+      UPDATE ops_proposals
+      SET status = ?, updated_at = ?, executed_at = CASE WHEN ? != '' THEN ? ELSE executed_at END, error = ?
+      WHERE id = ?
+    `).run(status, now, executedAt, executedAt, error, id)
+    return this.getProposal(id)
+  }
+
+  updateContentStatus(id: string, status: ContentStatus, publishUrl?: string): ContentItem | null {
+    const now = new Date().toISOString()
+    const existing = this.db.prepare('SELECT * FROM content_items WHERE id = ?').get(id) as Record<string, unknown> | undefined
+    if (!existing) return null
+    const nextUrl = publishUrl !== undefined ? publishUrl : String(existing.publish_url)
+    this.db.prepare('UPDATE content_items SET status = ?, publish_url = ?, updated_at = ? WHERE id = ?').run(status, nextUrl, now, id)
+    return {
+      id: String(existing.id),
+      createdAt: String(existing.created_at),
+      updatedAt: now,
+      productId: String(existing.product_id),
+      channel: String(existing.channel),
+      title: String(existing.title),
+      body: String(existing.body),
+      status,
+      publishUrl: nextUrl,
+    }
+  }
+
+  getFeedbackItem(id: string): FeedbackItem | null {
+    const r = this.db.prepare('SELECT * FROM feedback_items WHERE id = ?').get(id) as Record<string, unknown> | undefined
+    if (!r) return null
+    return {
+      id: String(r.id),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+      productId: String(r.product_id),
+      source: String(r.source),
+      category: String(r.category) as FeedbackCategory,
+      title: String(r.title),
+      body: String(r.body),
+      status: String(r.status) as FeedbackStatus,
+      externalUrl: String(r.external_url),
+    }
+  }
+
+  updateFeedbackItem(
+    id: string,
+    patch: { productId?: string; category?: FeedbackCategory; status?: FeedbackStatus; title?: string; body?: string },
+  ): FeedbackItem | null {
+    const current = this.getFeedbackItem(id)
+    if (!current) return null
+    const now = new Date().toISOString()
+    const next: FeedbackItem = {
+      ...current,
+      productId: patch.productId ?? current.productId,
+      category: patch.category ?? current.category,
+      status: patch.status ?? current.status,
+      title: patch.title ?? current.title,
+      body: patch.body ?? current.body,
+      updatedAt: now,
+    }
+    this.db.prepare(`
+      UPDATE feedback_items
+      SET updated_at = ?, product_id = ?, category = ?, status = ?, title = ?, body = ?
+      WHERE id = ?
+    `).run(now, next.productId, next.category, next.status, next.title, next.body, id)
+    return next
+  }
+}
+
+function mapProposal(r: Record<string, unknown>): OpsProposal {
+  let changes: ProposalFileChange[] = []
+  try {
+    changes = JSON.parse(String(r.changes_json)) as ProposalFileChange[]
+  } catch {
+    changes = []
+  }
+  return {
+    id: String(r.id),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+    kind: String(r.kind) as ProposalKind,
+    actor: String(r.actor),
+    productId: String(r.product_id),
+    title: String(r.title),
+    summary: String(r.summary),
+    changes,
+    status: String(r.status) as ProposalStatus,
+    executedAt: String(r.executed_at),
+    error: String(r.error),
   }
 }
 

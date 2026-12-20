@@ -13,6 +13,8 @@ function printHelp(): void {
   sync [--product <id>]    实时采集 GitHub 与官网指标并写入 ops.db
   products                 列出已登记产品清单
   drift                    检查官网版本、GitHub Release 与本地未发版提交漂移
+  audit                    巡检官网本地静态资源与链接完整性
+  digest                   生成每日 Markdown 运营简报
   tools                    列出对 AI 开放的全部工具契约
   call <tool> [jsonArgs]   直接调用任意 ops-core 工具（自动落审计日志）
 
@@ -76,6 +78,10 @@ export async function runCli(argv: string[]): Promise<number> {
       toolName = 'ops_list_products'
     } else if (command === 'drift') {
       toolName = 'ops_check_drift'
+    } else if (command === 'audit') {
+      toolName = 'ops_audit_site'
+    } else if (command === 'digest') {
+      toolName = 'ops_daily_digest'
     } else if (command === 'call') {
       toolName = positional[1] ?? ''
       const rawJson = positional[2]
@@ -111,6 +117,9 @@ export async function runCli(argv: string[]): Promise<number> {
         for (const item of payload.items) {
           console.log(`  [${item.state}] ${item.productName}: 官网=${item.siteVersion || '-'} | 最新=${item.latestReleaseTag || '-'} | ${item.note}`)
         }
+      } else if (command === 'digest') {
+        const payload = res.data as { markdown: string }
+        console.log(payload.markdown)
       } else {
         console.log(JSON.stringify(res.data, null, 2))
       }

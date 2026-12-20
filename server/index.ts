@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import cors from 'cors'
 import express, { type Request, type Response } from 'express'
-import { chatComplete, classifyLLMError, listModels, maskSecret, testConnection } from 'mrcap-llm'
+import { classifyLLMError, listModels, maskSecret, testConnection } from 'mrcap-llm'
 import { z } from 'zod'
 import { AppDataSchema, AppSettingsSchema } from '../shared/types.js'
 import {
@@ -11,9 +11,9 @@ import {
   writeAppData,
   writeRawSettings,
 } from './json-store.js'
-import { loadLLMConfig, resolveLLMConfig } from './llm-config.js'
-import { createOpsRuntime, invokeOpsTool, listToolDescriptors, type OpsRuntime } from './ops-core/index.js'
-import { observeUsage, readUsage, summarizeUsage } from './usage-ledger.js'
+import { resolveLLMConfig } from './llm-config.js'
+import { createOpsRuntime, invokeOpsTool, listToolDescriptors, runOpsCopilot, type OpsRuntime } from './ops-core/index.js'
+import { readUsage, summarizeUsage } from './usage-ledger.js'
 
 export interface CreateAppOptions {
   workspaceDir?: string
@@ -198,30 +198,165 @@ export function createApp(options?: CreateAppOptions | string) {
     res.json(outcome.data)
   })
 
-  // ==================== AI 运营副驾（实时注入全盘运营简报，经 mrcap-llm 调用） ====================
+  // ==================== Phase 2/3/4 快捷 HTTP 接口（全量复走 invokeOpsTool） ====================
+  app.get('/api/ops/audit-site', async (_req: Request, res: Response) => {
+    const outcome = await invokeOpsTool(runtime, 'ops_audit_site', {}, 'web')
+    if (!outcome.ok) {
+      res.status(500).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome.data)
+  })
+
+  app.get('/api/ops/proposals', async (_req: Request, res: Response) => {
+    const outcome = await invokeOpsTool(runtime, 'ops_list_proposals', { limit: 50 }, 'web')
+    if (!outcome.ok) {
+      res.status(500).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome.data)
+  })
+
+  app.post('/api/ops/proposals/site-sync', async (req: Request, res: Response) => {
+    const outcome = await invokeOpsTool(runtime, 'ops_propose_site_sync', req.body ?? {}, 'web')
+    if (!outcome.ok) {
+      res.status(400).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome)
+  })
+
+  app.post('/api/ops/proposals/:id/decide', async (req: Request, res: Response) => {
+    const outcome = await invokeOpsTool(
+      runtime,
+      'ops_decide_proposal',
+      { proposalId: String(req.params.id), decision: req.body?.decision },
+      'web-approval',
+    )
+    if (!outcome.ok) {
+      res.status(400).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome)
+  })
+
+  app.get('/api/ops/content', async (req: Request, res: Response) => {
+    const productId = typeof req.query.productId === 'string' && req.query.productId ? req.query.productId : undefined
+    const outcome = await invokeOpsTool(runtime, 'ops_list_content_drafts', { productId, limit: 80 }, 'web')
+    if (!outcome.ok) {
+      res.status(500).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome.data)
+  })
+
+  app.post('/api/ops/content/generate', async (req: Request, res: Response) => {
+    try {
+      const outcome = await invokeOpsTool(runtime, 'ops_generate_content', req.body ?? {}, 'web')
+      if (!outcome.ok) {
+        res.status(400).json({ error: outcome.error })
+        return
+      }
+      res.json(outcome)
+    } catch (err) {
+      const classified = classifyLLMError(err)
+      res.status(classified.status ?? 400).json({ error: classified.message })
+    }
+  })
+
+  app.post('/api/ops/content/save', async (req: Request, res: Response) => {
+    const outcome = await invokeOpsTool(runtime, 'ops_save_content_draft', req.body ?? {}, 'web')
+    if (!outcome.ok) {
+      res.status(400).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome)
+  })
+
+  app.post('/api/ops/content/:id/status', async (req: Request, res: Response) => {
+    const outcome = await invokeOpsTool(
+      runtime,
+      'ops_update_content_status',
+      { id: String(req.params.id), status: req.body?.status, publishUrl: req.body?.publishUrl },
+      'web',
+    )
+    if (!outcome.ok) {
+      res.status(400).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome)
+  })
+
+  app.post('/api/ops/content/lint', async (req: Request, res: Response) => {
+    const outcome = await invokeOpsTool(runtime, 'ops_lint_content', req.body ?? {}, 'web')
+    if (!outcome.ok) {
+      res.status(400).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome.data)
+  })
+
+  app.get('/api/ops/feedback', async (req: Request, res: Response) => {
+    const productId = typeof req.query.productId === 'string' && req.query.productId ? req.query.productId : undefined
+    const outcome = await invokeOpsTool(runtime, 'ops_list_feedback', { productId, limit: 80 }, 'web')
+    if (!outcome.ok) {
+      res.status(500).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome.data)
+  })
+
+  app.post('/api/ops/feedback', async (req: Request, res: Response) => {
+    const outcome = await invokeOpsTool(runtime, 'ops_add_feedback', req.body ?? {}, 'web')
+    if (!outcome.ok) {
+      res.status(400).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome)
+  })
+
+  app.post('/api/ops/feedback/sync-github', async (req: Request, res: Response) => {
+    const outcome = await invokeOpsTool(runtime, 'ops_sync_github_issues', req.body ?? {}, 'web')
+    if (!outcome.ok) {
+      res.status(400).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome)
+  })
+
+  app.post('/api/ops/feedback/:id/triage', async (req: Request, res: Response) => {
+    const outcome = await invokeOpsTool(runtime, 'ops_triage_feedback', { feedbackId: String(req.params.id) }, 'web')
+    if (!outcome.ok) {
+      res.status(400).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome)
+  })
+
+  app.post('/api/ops/feedback/:id/propose-wishlist', async (req: Request, res: Response) => {
+    const outcome = await invokeOpsTool(runtime, 'ops_propose_wishlist_route', { feedbackId: String(req.params.id) }, 'web')
+    if (!outcome.ok) {
+      res.status(400).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome)
+  })
+
+  app.get('/api/ops/digest', async (_req: Request, res: Response) => {
+    const outcome = await invokeOpsTool(runtime, 'ops_daily_digest', {}, 'web')
+    if (!outcome.ok) {
+      res.status(500).json({ error: outcome.error })
+      return
+    }
+    res.json(outcome.data)
+  })
+
+  // ==================== AI 运营副驾（真 Tool-Calling Loop，可自主调全套运营工具） ====================
   app.post('/api/ops/ask', async (req: Request, res: Response) => {
     try {
       const { prompt } = z.object({ prompt: z.string().min(1).max(4000) }).parse(req.body)
-      const briefingRes = await invokeOpsTool(runtime, 'ops_get_briefing', {}, 'web-copilot')
-      const config = await loadLLMConfig(dataDir)
-      const briefingJson = briefingRes.ok ? JSON.stringify(briefingRes.data) : '{}'
-      const reply = await chatComplete({
-        config,
-        messages: [
-          {
-            role: 'system',
-            content: [
-              '你是瓶盖先生个人产品矩阵的 AI 运营副驾。请严格基于下面提供的实时运营简报 JSON 回答问题，不编造不存在的数据。',
-              '回复直接说人话、讲重点、不堆空泛套话；需要行动建议时给出具体到项目名的可执行步骤。',
-              `实时运营简报：${briefingJson.slice(0, 14000)}`,
-            ].join('\n\n'),
-          },
-          { role: 'user', content: prompt },
-        ],
-        caller: 'ops-copilot',
-        onUsage: observeUsage(dataDir),
-      })
-      res.json({ reply })
+      const result = await runOpsCopilot(runtime, prompt)
+      res.json(result)
     } catch (err) {
       const classified = classifyLLMError(err)
       res.status(classified.status ?? 400).json({ error: classified.message })

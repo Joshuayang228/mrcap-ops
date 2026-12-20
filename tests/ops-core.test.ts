@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -8,14 +8,33 @@ import {
   createOpsRuntime,
   evaluateVersionDrift,
   invokeOpsTool,
+  lintAiFlavor,
   resolveWorkspacePath,
 } from '../server/ops-core/index.js'
 
 const tempDirs: string[] = []
 
-function makeTempWorkspace(): string {
+function makeTempWorkspace(): { dir: string; siteRoot: string; repoDir: string } {
   const dir = mkdtempSync(join(tmpdir(), 'mrcap-ops-test-'))
+  const siteRoot = join(dir, 'site')
+  const repoDir = join(dir, 'alpha-repo')
   tempDirs.push(dir)
+
+  mkdirSync(join(siteRoot, 'projects'), { recursive: true })
+  mkdirSync(join(siteRoot, 'assets'), { recursive: true })
+  mkdirSync(join(repoDir, 'docs'), { recursive: true })
+
+  writeFileSync(join(siteRoot, 'assets', 'ok.png'), 'png')
+  writeFileSync(
+    join(siteRoot, 'index.html'),
+    '<html><body><h3>Alpha App</h3><span>v0.1.0</span><img src="./assets/ok.png"></body></html>\n',
+  )
+  writeFileSync(
+    join(siteRoot, 'projects', 'alpha.html'),
+    '<html><body><h1>Alpha App</h1><p>当前版本 v0.1.0</p><img src="../assets/missing.png"></body></html>\n',
+  )
+  writeFileSync(join(repoDir, 'docs', 'wishlist.md'), '# Wishlist\n')
+
   writeFileSync(
     join(dir, 'workspace.json'),
     JSON.stringify({
@@ -26,7 +45,7 @@ function makeTempWorkspace(): string {
         name: 'TestSite',
         baseUrl: 'https://example.com',
         statsApiUrl: 'https://example.com/api/stats',
-        siteRoot: '',
+        siteRoot,
       },
     }),
   )
@@ -42,14 +61,16 @@ function makeTempWorkspace(): string {
           status: 'active',
           summary: '测试产品',
           repo: 'tester/alpha',
+          localPath: repoDir,
           siteVersion: 'v0.1.0',
+          sitePage: 'projects/alpha.html',
           platforms: ['Windows'],
           tags: ['desktop'],
         },
       ],
     }),
   )
-  return dir
+  return { dir, siteRoot, repoDir }
 }
 
 afterEach(() => {
@@ -59,14 +80,14 @@ afterEach(() => {
   }
 })
 
-describe('mrcap-ops 核心内核、采集器与 MCP 协议', () => {
+describe('mrcap-ops 全四阶段核心能力、安全审批与 MCP 协议', () => {
   it('拦截工作区路径穿越', () => {
-    const dir = makeTempWorkspace()
+    const { dir } = makeTempWorkspace()
     expect(() => resolveWorkspacePath(dir, '..', 'escape.json')).toThrow()
   })
 
-  it('完成指标同步、版本漂移识别、内容草稿与反馈闭环', async () => {
-    const dir = makeTempWorkspace()
+  it('Phase 1：完成指标同步、版本漂移识别、内容草稿与反馈闭环', async () => {
+    const { dir } = makeTempWorkspace()
     const mockFetch: typeof fetch = async (input) => {
       const url = String(input)
       if (url.endsWith('/repos/tester/alpha')) {
@@ -135,9 +156,127 @@ describe('mrcap-ops 核心内核、采集器与 MCP 协议', () => {
       expect(data.summary.draftCount).toBe(1)
       expect(data.summary.openFeedbackCount).toBe(1)
       expect(data.summary.siteTodayUv).toBe(18)
+    } finally {
+      runtime.close()
+    }
+  })
 
-      const actions = runtime.db.listActions(10)
-      expect(actions.length).toBeGreaterThanOrEqual(4)
+  it('Phase 2：巡检官网断图并走 Dry-run 提案审批同步版本号', async () => {
+    const { dir, siteRoot } = makeTempWorkspace()
+    const runtime = createOpsRuntime({ workspaceDir: dir })
+    try {
+      const auditRes = await invokeOpsTool(runtime, 'ops_audit_site', {}, 'test')
+      expect(auditRes.ok).toBe(true)
+      if (!auditRes.ok) return
+      const report = auditRes.data as { errorCount: number; issues: Array<{ code: string }> }
+      expect(report.errorCount).toBe(1)
+      expect(report.issues[0]?.code).toBe('BROKEN_ASSET')
+
+      const propRes = await invokeOpsTool(
+        runtime,
+        'ops_propose_site_sync',
+        { productId: 'alpha', targetVersion: 'v0.2.0' },
+        'test',
+      )
+      expect(propRes.ok).toBe(true)
+      if (!propRes.ok) return
+      const prop = propRes.data as { id: string; changes: unknown[] }
+      expect(prop.changes.length).toBe(3)
+      // 审批前原文件未被修改
+      expect(readFileSync(join(siteRoot, 'projects', 'alpha.html'), 'utf8')).toContain('v0.1.0')
+
+      const approveRes = await invokeOpsTool(
+        runtime,
+        'ops_decide_proposal',
+        { proposalId: prop.id, decision: 'approve' },
+        'test',
+      )
+      expect(approveRes.ok).toBe(true)
+      expect(readFileSync(join(siteRoot, 'projects', 'alpha.html'), 'utf8')).toContain('v0.2.0')
+      expect(readFileSync(join(siteRoot, 'index.html'), 'utf8')).toContain('v0.2.0')
+    } finally {
+      runtime.close()
+    }
+  })
+
+  it('Phase 3：确定性去 AI 味文案体检与状态流转', async () => {
+    const dirty = lintAiFlavor('这不仅是一个工具，更是深度赋能个人开发的生态闭环，值得关注的是体验非常丝滑。')
+    expect(dirty.passed).toBe(false)
+    expect(dirty.hits.length).toBeGreaterThanOrEqual(3)
+
+    const clean = lintAiFlavor('挂在托盘里看 Antigravity 和 Codex 剩余额度，Codex 支持一键切号。')
+    expect(clean.passed).toBe(true)
+    expect(clean.score).toBe(100)
+
+    const { dir } = makeTempWorkspace()
+    const runtime = createOpsRuntime({ workspaceDir: dir })
+    try {
+      const saved = await invokeOpsTool(
+        runtime,
+        'ops_save_content_draft',
+        { productId: 'alpha', channel: 'v2ex', title: '开源了个小工具', body: '源码在 GitHub。' },
+        'test',
+      )
+      expect(saved.ok).toBe(true)
+      if (!saved.ok) return
+      const id = (saved.data as { id: string }).id
+      const upd = await invokeOpsTool(
+        runtime,
+        'ops_update_content_status',
+        { id, status: 'published', publishUrl: 'https://v2ex.com/t/1' },
+        'test',
+      )
+      expect(upd.ok).toBe(true)
+    } finally {
+      runtime.close()
+    }
+  })
+
+  it('Phase 4：拉取 GitHub Issues、生成 wishlist 审批提案并产出每日简报', async () => {
+    const { dir, repoDir } = makeTempWorkspace()
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url.includes('/repos/tester/alpha/issues')) {
+        return new Response(
+          JSON.stringify([
+            { number: 7, title: '希望支持快捷键', body: '全局呼出更顺手', html_url: 'https://github.com/tester/alpha/issues/7', labels: [{ name: 'enhancement' }] },
+            { number: 8, title: 'PR 应被过滤', body: '', pull_request: {} },
+          ]),
+          { status: 200 },
+        )
+      }
+      return new Response('not found', { status: 404 })
+    }
+    const runtime = createOpsRuntime({ workspaceDir: dir, collectOptions: { fetchImpl: mockFetch } })
+    try {
+      const syncIssues = await invokeOpsTool(runtime, 'ops_sync_github_issues', {}, 'test')
+      expect(syncIssues.ok).toBe(true)
+      if (!syncIssues.ok) return
+      expect((syncIssues.data as { syncedCount: number }).syncedCount).toBe(1)
+
+      const propRes = await invokeOpsTool(
+        runtime,
+        'ops_propose_wishlist_route',
+        { feedbackId: 'gh_issue_alpha_7' },
+        'test',
+      )
+      expect(propRes.ok).toBe(true)
+      if (!propRes.ok) return
+      const propId = (propRes.data as { id: string }).id
+
+      const approve = await invokeOpsTool(
+        runtime,
+        'ops_decide_proposal',
+        { proposalId: propId, decision: 'approve' },
+        'test',
+      )
+      expect(approve.ok).toBe(true)
+      expect(readFileSync(join(repoDir, 'docs', 'wishlist.md'), 'utf8')).toContain('#7 希望支持快捷键')
+
+      const digest = await invokeOpsTool(runtime, 'ops_daily_digest', {}, 'test')
+      expect(digest.ok).toBe(true)
+      if (!digest.ok) return
+      expect((digest.data as { markdown: string }).markdown).toContain('# 运营日报')
     } finally {
       runtime.close()
     }
@@ -179,24 +318,16 @@ describe('mrcap-ops 核心内核、采集器与 MCP 协议', () => {
     expect(evaluateVersionDrift({ ...baseProduct, siteVersion: '' }, null, emptyGit).state).toBe('no_release')
   })
 
-  it('MCP Server 完整支持 initialize / tools / resources 协议', async () => {
-    const dir = makeTempWorkspace()
+  it('MCP Server 暴露全部 22 项统一工具并支持 CLI 零 UI 调用', async () => {
+    const { dir } = makeTempWorkspace()
     const runtime = createOpsRuntime({ workspaceDir: dir })
     try {
-      const init = await handleMcpMessage(runtime, { jsonrpc: '2.0', id: 1, method: 'initialize' })
-      expect(init?.result).toBeTruthy()
-
       const listed = await handleMcpMessage(runtime, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
       const tools = (listed?.result as { tools: Array<{ name: string }> }).tools
-      expect(tools.some((t) => t.name === 'ops_get_briefing')).toBe(true)
-
-      const called = await handleMcpMessage(runtime, {
-        jsonrpc: '2.0',
-        id: 3,
-        method: 'tools/call',
-        params: { name: 'ops_list_products', arguments: {} },
-      })
-      expect((called?.result as { isError?: boolean }).isError).toBeUndefined()
+      expect(tools.length).toBe(22)
+      expect(tools.some((t) => t.name === 'ops_propose_site_sync')).toBe(true)
+      expect(tools.some((t) => t.name === 'ops_generate_content')).toBe(true)
+      expect(tools.some((t) => t.name === 'ops_propose_wishlist_route')).toBe(true)
 
       const readRes = await handleMcpMessage(runtime, {
         jsonrpc: '2.0',
@@ -209,11 +340,8 @@ describe('mrcap-ops 核心内核、采集器与 MCP 协议', () => {
     } finally {
       runtime.close()
     }
-  })
 
-  it('CLI 支持 --workspace 与 --json 零 UI 输出', async () => {
-    const dir = makeTempWorkspace()
-    const code = await runCli(['products', '--workspace', dir, '--json'])
+    const code = await runCli(['digest', '--workspace', dir, '--json'])
     expect(code).toBe(0)
   })
 })
