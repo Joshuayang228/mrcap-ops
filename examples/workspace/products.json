@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "products": [
+    {
+      "id": "demo-app",
+      "name": "Demo App",
+      "category": "product",
+      "status": "active",
+      "summary": "示例开源桌面工具",
+      "repo": "example-user/demo-app",
+      "siteVersion": "v0.1.0",
+      "platforms": ["Windows", "macOS"],
+      "sitePage": "projects/demo-app.html",
+      "tags": ["desktop", "open-source"]
+    }
+  ]
+}

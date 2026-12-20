@@ -1,0 +1,45 @@
+{
+  "name": "mrcap-ops",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-Native 个人产品矩阵运营中台（可视化工作台 + MCP Server + 结构化 CLI）",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,green \"tsx --no-warnings=ExperimentalWarning watch server/index.ts\" \"vite\"",
+    "dev:server": "tsx --no-warnings=ExperimentalWarning watch server/index.ts",
+    "dev:web": "vite",
+    "ops": "tsx --no-warnings=ExperimentalWarning server/cli.ts",
+    "mcp": "tsx --no-warnings=ExperimentalWarning server/mcp.ts",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "start": "tsx --no-warnings=ExperimentalWarning server/index.ts"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "lucide-react": "^0.511.0",
+    "mrcap-llm": "github:Joshuayang228/mrcap-llm#v0.1.2",
+    "mrcap-ui": "github:Joshuayang228/mrcap-ui#v0.7.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^4.1.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.2",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.4",
+    "@vitejs/plugin-react": "^4.5.0",
+    "concurrently": "^9.1.2",
+    "tailwindcss": "^4.1.7",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.2.4"
+  }
+}

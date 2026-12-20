@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "name": "Example Indie Studio",
+  "owner": "example-user",
+  "website": {
+    "name": "Example Site",
+    "baseUrl": "https://example.com",
+    "statsApiUrl": "",
+    "siteRoot": ""
+  },
+  "channels": [
+    "github-release",
+    "wechat-moments",
+    "xiaohongshu",
+    "wechat-mp",
+    "jike",
+    "v2ex",
+    "x"
+  ],
+  "styleGuidePaths": []
+}
