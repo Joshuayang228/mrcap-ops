@@ -164,12 +164,13 @@ export interface OpsAlert {
   message: string
 }
 
-export type ProposalStatus = 'pending' | 'executed' | 'rejected' | 'failed'
+export type ProposalStatus = 'applying' | 'pending' | 'executed' | 'rejected' | 'failed'
 export type ProposalKind = 'site_version_sync' | 'wishlist_append'
 
 export interface ProposalFileChange {
   filePath: string
   label: string
+  createOnly?: boolean
   before: string
   after: string
   diff: string

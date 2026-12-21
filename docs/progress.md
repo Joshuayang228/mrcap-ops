@@ -18,3 +18,5 @@
 - **【完成】** 完成 Phase 1 全链路交付并通过验收：9 项单测 + `mrcap-ui/gate` 18 条 AST 门禁 + `mrcap-llm/gate` 全绿、`tsc && vite build` 零错、MCP stdio 实测可用、Playwright 桌面/手机截图核验无溢出；首次接通私有 `ops-workspace/` 即自动检出 5 个官网版本漂移项。
 - **【坑】** MCP stdio 在 stdin 关闭瞬间直接关闭 SQLite 导致异步工具写入报 `database is not open`，已通过串行 Promise 链等待 pending 请求结束后再关闭数据库修复。
 - **【决策】** 确定 `mrcap-ops` 采用「单一内核（`ops-core`）→ 可视化工作台 + MCP Server + 结构化 CLI」三端平权架构，开源引擎放 `中台/mrcap-ops`，真实产品配置与数据隔离在私有 `个人项目/ops-workspace/`。
+
+- 审批仅走工作台专用入口，执行前核对文件快照并条件抢占，失败时逆序补偿。限制跨源请求并绑定模型服务地址。

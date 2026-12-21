@@ -1,6 +1,5 @@
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import cors from 'cors'
 import express, { type Request, type Response } from 'express'
 import { classifyLLMError, listModels, maskSecret, testConnection } from 'mrcap-llm'
 import { z } from 'zod'
@@ -26,7 +25,15 @@ export function createApp(options?: CreateAppOptions | string) {
   const dataDir = runtime.workspaceDir
 
   const app = express()
-  app.use(cors())
+  // 工作台与 API 同源。开发代理需保留 Host，拒绝其他网页发起的本地请求。
+  app.use((req, res, next) => {
+    const origin = req.get('origin')
+    if (origin && origin !== req.protocol + '://' + req.get('host')) {
+      res.sendStatus(403)
+      return
+    }
+    next()
+  })
   app.use(express.json({ limit: '4mb' }))
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -62,7 +69,7 @@ export function createApp(options?: CreateAppOptions | string) {
           ...raw,
           llm: { ...raw.llm, apiKey: maskSecret(raw.llm.apiKey) },
         },
-        hasApiKey: Boolean(raw.llm.apiKey || process.env.LLM_API_KEY),
+        hasApiKey: Boolean(resolveLLMConfig(raw).apiKey),
       })
     } catch {
       res.status(500).json({ error: '读取配置失败' })
@@ -74,7 +81,7 @@ export function createApp(options?: CreateAppOptions | string) {
       const incoming = AppSettingsSchema.parse(req.body)
       const current = await readRawSettings(dataDir)
       const apiKey = incoming.llm.apiKey.includes('••••')
-        ? current.llm.apiKey
+        ? (resolveLLMConfig(current).baseUrl === resolveLLMConfig(incoming).baseUrl ? current.llm.apiKey : '')
         : incoming.llm.apiKey.trim()
       await writeRawSettings({ llm: { ...incoming.llm, apiKey } }, dataDir)
       res.json({ ok: true })
@@ -88,7 +95,7 @@ export function createApp(options?: CreateAppOptions | string) {
       const incoming = AppSettingsSchema.parse(req.body)
       const current = await readRawSettings(dataDir)
       const apiKey = incoming.llm.apiKey.includes('••••')
-        ? current.llm.apiKey
+        ? (resolveLLMConfig(current).baseUrl === resolveLLMConfig(incoming).baseUrl ? current.llm.apiKey : '')
         : incoming.llm.apiKey.trim()
       const config = resolveLLMConfig({ llm: { ...incoming.llm, apiKey } })
       const result = await testConnection(config)
@@ -103,7 +110,7 @@ export function createApp(options?: CreateAppOptions | string) {
       const incoming = AppSettingsSchema.parse(req.body)
       const current = await readRawSettings(dataDir)
       const apiKey = incoming.llm.apiKey.includes('••••')
-        ? current.llm.apiKey
+        ? (resolveLLMConfig(current).baseUrl === resolveLLMConfig(incoming).baseUrl ? current.llm.apiKey : '')
         : incoming.llm.apiKey.trim()
       const config = resolveLLMConfig({ llm: { ...incoming.llm, apiKey } })
       const result = await listModels(config)

@@ -796,6 +796,9 @@ export async function invokeOpsTool(
   }
   const safeArgsJson = JSON.stringify(args ?? {}).slice(0, 2000)
   try {
+    if (toolName === 'ops_decide_proposal' && actor !== 'web-approval') {
+      throw new Error('请在工作台确认提案')
+    }
     const result = await tool.execute(runtime, args ?? {})
     // 纯高频读接口 ops_list_actions 不写自循环日志，其余操作全部留痕
     if (tool.name !== 'ops_list_actions') {

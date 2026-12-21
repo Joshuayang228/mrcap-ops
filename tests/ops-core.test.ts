@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runCli } from '../server/cli.js'
 import { handleMcpMessage } from '../server/mcp.js'
 import {
@@ -185,13 +185,34 @@ describe('mrcap-ops 全四阶段核心能力、安全审批与 MCP 协议', () =
       // 审批前原文件未被修改
       expect(readFileSync(join(siteRoot, 'projects', 'alpha.html'), 'utf8')).toContain('v0.1.0')
 
+      const stale = await invokeOpsTool(runtime, 'ops_propose_site_sync', { productId: 'alpha', targetVersion: 'v0.3.0' }, 'test')
+      if (!stale.ok) throw Error(stale.error)
+      const denied = await invokeOpsTool(runtime, 'ops_decide_proposal', { proposalId: prop.id, decision: 'approve' }, 'mcp')
+      expect(denied.ok).toBe(false)
       const approveRes = await invokeOpsTool(
         runtime,
         'ops_decide_proposal',
         { proposalId: prop.id, decision: 'approve' },
-        'test',
+        'web-approval',
       )
       expect(approveRes.ok).toBe(true)
+      const conflict = await invokeOpsTool(runtime, 'ops_decide_proposal', {
+        proposalId: (stale.data as { id: string }).id, decision: 'approve',
+      }, 'web-approval')
+      expect(conflict).toMatchObject({ ok: false, error: expect.stringContaining('过期') })
+
+      const retry = await invokeOpsTool(runtime, 'ops_propose_site_sync', { productId: 'alpha', targetVersion: 'v0.3.0' }, 'test')
+      if (!retry.ok) throw Error(retry.error)
+      const update = runtime.db.updateProposalStatus.bind(runtime.db)
+      const spy = vi.spyOn(runtime.db, 'updateProposalStatus').mockImplementation((id, status, error) => {
+        if (status === 'executed') throw Error('fixture commit failed')
+        return update(id, status, error)
+      })
+      const failed = await invokeOpsTool(runtime, 'ops_decide_proposal', {
+        proposalId: (retry.data as { id: string }).id, decision: 'approve',
+      }, 'web-approval')
+      spy.mockRestore()
+      expect(failed).toMatchObject({ ok: false, error: 'fixture commit failed' })
       expect(readFileSync(join(siteRoot, 'projects', 'alpha.html'), 'utf8')).toContain('v0.2.0')
       expect(readFileSync(join(siteRoot, 'index.html'), 'utf8')).toContain('v0.2.0')
     } finally {
@@ -268,7 +289,7 @@ describe('mrcap-ops 全四阶段核心能力、安全审批与 MCP 协议', () =
         runtime,
         'ops_decide_proposal',
         { proposalId: propId, decision: 'approve' },
-        'test',
+        'web-approval',
       )
       expect(approve.ok).toBe(true)
       expect(readFileSync(join(repoDir, 'docs', 'wishlist.md'), 'utf8')).toContain('#7 希望支持快捷键')

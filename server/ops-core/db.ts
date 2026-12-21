@@ -522,11 +522,13 @@ export class OpsDatabase {
   updateProposalStatus(id: string, status: ProposalStatus, error = ''): OpsProposal | null {
     const now = new Date().toISOString()
     const executedAt = status === 'executed' ? now : ''
-    this.db.prepare(`
+    const expected = status === 'executed' || status === 'failed' ? 'applying' : 'pending'
+    const changed = this.db.prepare(`
       UPDATE ops_proposals
       SET status = ?, updated_at = ?, executed_at = CASE WHEN ? != '' THEN ? ELSE executed_at END, error = ?
-      WHERE id = ?
-    `).run(status, now, executedAt, executedAt, error, id)
+      WHERE id = ? AND status = ?
+    `).run(status, now, executedAt, executedAt, error, id, expected)
+    if (!changed.changes) return null
     return this.getProposal(id)
   }
 

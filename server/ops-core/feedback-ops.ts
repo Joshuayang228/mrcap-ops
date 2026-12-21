@@ -148,7 +148,8 @@ export async function proposeWishlistRoute(
   }
 
   const wishlistPath = resolve(product.localPath.trim(), 'docs', 'wishlist.md')
-  const before = existsSync(wishlistPath)
+  const createOnly = !existsSync(wishlistPath)
+  const before = !createOnly
     ? await readFile(wishlistPath, 'utf8')
     : `# Wishlist — ${product.name}\n\n`
   const day = new Date().toISOString().slice(0, 10)
@@ -166,6 +167,7 @@ export async function proposeWishlistRoute(
       {
         filePath: wishlistPath,
         label: `${product.id}/docs/wishlist.md`,
+        createOnly,
         before,
         after,
         diff: buildCompactDiff(`${product.id}/docs/wishlist.md`, before, after),

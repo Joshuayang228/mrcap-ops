@@ -18,7 +18,9 @@ export function resolveLLMConfig(
   const baseUrl = (settings.llm.baseUrl || env.LLM_BASE_URL || 'https://api.deepseek.com')
     .trim()
     .replace(/\/+$/, '')
-  const apiKey = (settings.llm.apiKey || env.LLM_API_KEY || '').trim()
+  // 环境凭据只属于环境中声明的服务，变更目的地址后不能自动沿用。
+  const envUrl = (env.LLM_BASE_URL || 'https://api.deepseek.com').trim().replace(/\/+$/, '')
+  const apiKey = (settings.llm.apiKey || (baseUrl === envUrl ? env.LLM_API_KEY : '') || '').trim()
   const model = (settings.llm.model || env.LLM_MODEL || 'deepseek-chat').trim()
   const provider = detectProvider({
     baseUrl,

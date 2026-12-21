@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 import type {
   OpsProposal,
@@ -47,8 +47,12 @@ function isPathInside(root: string, target: string): boolean {
 async function writeTextAtomic(filePath: string, content: string): Promise<void> {
   await mkdir(dirname(filePath), { recursive: true })
   const tmpPath = `${filePath}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`
-  await writeFile(tmpPath, content, 'utf8')
-  await rename(tmpPath, filePath)
+  try {
+    await writeFile(tmpPath, content, 'utf8')
+    await rename(tmpPath, filePath)
+  } finally {
+    await rm(tmpPath, { force: true }).catch(() => {})
+  }
 }
 
 /**
@@ -271,6 +275,17 @@ export async function decideProposal(
     ...registry.products.map((p) => p.localPath.trim()),
   ].filter(Boolean)
 
+  // CLI 与工作台可同时打开同一提案，先以数据库条件更新抢占，避免重复执行。
+  if (!runtime.db.updateProposalStatus(proposal.id, 'applying')) throw new Error('提案已处理')
+  type Change = typeof proposal.changes[number]
+  const written: Change[] = []
+  async function check(change: Change) {
+    const actual = await readFile(change.filePath, 'utf8').catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT') return null
+      throw err
+    })
+    if (actual !== (change.createOnly ? null : change.before)) throw new Error('提案已过期，请重新生成 ' + change.label)
+  }
   try {
     for (const change of proposal.changes) {
       const target = resolve(change.filePath)
@@ -278,14 +293,34 @@ export async function decideProposal(
       if (!permitted) {
         throw new Error(`拒绝越界写入：${change.label} 不在已授权工作区或项目根目录内`)
       }
-      await writeTextAtomic(target, change.after)
+      await check(change)
+    }
+    for (const change of proposal.changes) {
+      await check(change)
+      if (change.createOnly) {
+        await mkdir(dirname(change.filePath), { recursive: true })
+        await writeFile(change.filePath, change.after, { flag: 'wx' })
+      } else {
+        await writeTextAtomic(change.filePath, change.after)
+      }
+      written.push(change)
     }
     const executed = runtime.db.updateProposalStatus(proposal.id, 'executed')
     if (!executed) throw new Error('更新提案状态失败')
     return executed
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    runtime.db.updateProposalStatus(proposal.id, 'failed', msg)
-    throw err
+    // 文件系统无法跨文件原子提交。仅恢复仍是本次写入的内容，避免覆盖第三方更新。
+    const unresolved: string[] = []
+    for (const change of written.reverse()) {
+      try {
+        if (await readFile(change.filePath, 'utf8') !== change.after) throw new Error('修改冲突')
+        if (change.createOnly) await rm(change.filePath)
+        else await writeTextAtomic(change.filePath, change.before)
+      } catch { unresolved.push(change.label) }
+    }
+    const detail = unresolved.length ? msg + '，需人工恢复 ' + unresolved.join('、') : msg
+    runtime.db.updateProposalStatus(proposal.id, 'failed', detail)
+    throw new Error(detail)
   }
 }

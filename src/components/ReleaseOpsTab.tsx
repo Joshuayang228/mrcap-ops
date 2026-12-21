@@ -224,7 +224,7 @@ export function ReleaseOpsTab({ briefing, onChanged }: ReleaseOpsTabProps) {
                             ? '已执行'
                             : prop.status === 'failed'
                               ? '执行失败'
-                              : '已拒绝'}
+                              : prop.status === 'applying' ? '执行中，若中断请核对文件' : '已拒绝'}
                       </Badge>
                       <span className="text-[length:var(--type-body)] font-medium" style={{ color: 'var(--text-primary)' }}>
                         {prop.title}

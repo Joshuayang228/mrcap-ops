@@ -88,10 +88,13 @@ export function SettingsModal({ open, onClose, onBackupImported }: SettingsModal
 
   function updateField(field: 'baseUrl' | 'apiKey' | 'model', value: string) {
     invalidate(field !== 'model')
-    if (field === 'baseUrl') setCurrentPresetId('custom')
+    if (field === 'baseUrl') {
+      setCurrentPresetId('custom')
+      if (form?.llm.apiKey) setNotice({ tone: 'info', text: '服务地址已更改，请重新填写密钥。' })
+    }
     setForm(prev => prev && ({ llm: {
       ...prev.llm,
-      ...(field === 'baseUrl' ? { provider: 'auto' as const } : {}),
+      ...(field === 'baseUrl' ? { provider: 'auto' as const, apiKey: '' } : {}),
       [field]: value,
     } }))
   }
@@ -111,7 +114,7 @@ export function SettingsModal({ open, onClose, onBackupImported }: SettingsModal
     invalidate()
     setCurrentPresetId(presetId)
     if (presetId === 'custom') {
-      setForm({ llm: { ...form.llm, provider: 'auto', baseUrl: '' } })
+      setForm({ llm: { ...form.llm, provider: 'auto', baseUrl: '', apiKey: '' } })
       return
     }
     const preset = PROVIDER_PRESETS.find((p) => p.id === presetId)
@@ -122,6 +125,7 @@ export function SettingsModal({ open, onClose, onBackupImported }: SettingsModal
         ...form.llm,
         provider: preset.provider,
         baseUrl: preset.baseUrl,
+        apiKey: preset.baseUrl === form.llm.baseUrl ? form.llm.apiKey : '',
         model: preset.suggestedModel || form.llm.model,
       },
     })
