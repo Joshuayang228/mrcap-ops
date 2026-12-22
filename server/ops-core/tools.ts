@@ -1,3 +1,4 @@
+import { checkHealth } from './platform-health.js'
 import { z } from 'zod'
 import {
   ContentStatusSchema,
@@ -74,10 +75,14 @@ async function buildBriefing(runtime: OpsRuntime): Promise<OpsBriefing> {
       const metrics = latestMap.get(product.id) ?? null
       const localGit = await inspectLocalRepoGit(product.localPath)
       const drift = evaluateVersionDrift(product, metrics, localGit)
-      return { product, metrics, drift }
+      return { product, metrics, drift, localGit }
     }),
   )
 
+  const health = await checkHealth(runtime.workspaceDir, products.map(({ product, metrics, localGit }) => ({
+    product, tag: localGit.latestTag, release: metrics?.latestReleaseTag ?? '',
+    head: localGit.head ?? '', dirty: localGit.dirtyCount > 0,
+  })))
   let totalStars = 0
   let totalDownloads = 0
   let openIssues = 0
@@ -125,6 +130,10 @@ async function buildBriefing(runtime: OpsRuntime): Promise<OpsBriefing> {
     }
   }
 
+  if (health.behind || health.failed || health.gaps || health.invalidPolicy) {
+    alerts.unshift({ level: 'warning', code: 'PLATFORM_HEALTH',
+      message: `中台依赖落后 ${health.behind} 项，接入缺口 ${health.gaps} 项，回归失败 ${health.failed} 项。${health.invalidPolicy ? '请检查健康规则文件。' : ''}` })
+  }
   if (rateLimitedCount > 0) {
     alerts.unshift({
       level: 'warning',
@@ -168,7 +177,8 @@ async function buildBriefing(runtime: OpsRuntime): Promise<OpsBriefing> {
       lastSyncAt,
     },
     siteTrend,
-    products,
+    health,
+    products: products.map(({ product, metrics, drift }) => ({ product, metrics, drift })),
     alerts,
     recentActions: runtime.db.listActions(15),
   }
@@ -261,6 +271,17 @@ export const OPS_TOOLS: readonly OpsToolDefinition[] = [
         summary: `同步完成：${okCount}/${productSnapshots.length} 个仓库成功${siteSnapshot && !siteSnapshot.fetchError ? `，官网今日 UV ${siteSnapshot.todayUv}` : ''}`,
         data: { productSnapshots, siteSnapshot },
       }
+    },
+  },
+  {
+    name: 'ops_platform_health',
+    title: '检查中台接入健康度',
+    description: '核对已登记项目的中台依赖版本、接入缺口与当前提交的回归证据。仅读取本地文件和已有快照。',
+    access: 'read',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    async execute(runtime) {
+      const { health } = await buildBriefing(runtime)
+      return { summary: `中台依赖 ${health.rows.length} 项，落后 ${health.behind} 项，缺口 ${health.gaps} 项，回归失败 ${health.failed} 项，待验证 ${health.unverified} 项`, data: health }
     },
   },
   {
@@ -758,6 +779,11 @@ export const OPS_TOOLS: readonly OpsToolDefinition[] = [
         `- 官网流量：今日 **${b.summary.siteTodayUv} UV / ${b.summary.siteTodayPv} PV**（累计 ${b.summary.siteTotalUv} 人 · ${b.summary.siteTotalPv} 次）`,
         `- 全线仓库：Stars **${b.summary.totalStars}** · 安装包总下载 **${b.summary.totalDownloads}** · 开放 Issues **${b.summary.openIssues}**`,
         `- 待处理事项：版本漂移 **${b.summary.driftCount}** · 待审批提案 **${b.summary.pendingProposalCount}** · 内容草稿 **${b.summary.draftCount}** · 未处理反馈 **${b.summary.openFeedbackCount}**`,
+        '',
+        '## 中台健康检查',
+        `- 依赖 ${b.health.rows.length} 项 · 落后 ${b.health.behind} · 接入缺口 ${b.health.gaps} · 回归失败 ${b.health.failed} · 待验证 ${b.health.unverified} · 清单不可读 ${b.health.unreadable.length}`,
+        ...b.health.rows.filter(r => r.state !== '对齐' || r.regression !== '通过' || r.missing.length)
+          .map(r => `- ${r.project} / ${r.dependency} · ${r.current || '—'} → ${r.target || '—'} · ${r.state} · 回归${r.regression}${r.missing.length ? ' · 缺少 ' + r.missing.join('、') : ''}`),
         '',
         '## 产品状态一览',
         ...b.products.map((p) => `- **${p.product.name}**：官网 ${p.product.siteVersion || '—'} / 最新 ${p.drift.latestReleaseTag || '—'}（${p.drift.note}）`),

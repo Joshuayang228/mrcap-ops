@@ -80,6 +80,7 @@ export interface SiteMetricSnapshot {
 export interface LocalGitStatus {
   available: boolean
   branch: string
+  head?: string
   latestTag: string
   unreleasedCount: number
   unreleasedCommits: string[]
@@ -231,7 +232,18 @@ export interface CopilotAskResponse {
   createdProposalIds: string[]
 }
 
+export interface PlatformHealth {
+  rows: Array<{ project: string; dependency: string; current: string; target: string; state: string; regression: string; missing: string[] }>
+  unreadable: string[]
+  invalidPolicy: boolean
+  behind: number
+  gaps: number
+  failed: number
+  unverified: number
+}
+
 export interface OpsBriefing {
+  health: PlatformHealth
   generatedAt: string
   workspace: {
     name: string

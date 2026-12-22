@@ -285,6 +285,7 @@ export async function inspectLocalRepoGit(localPath: string): Promise<LocalGitSt
     return {
       available: true,
       branch,
+      head: await runGitReadonly(trimmed, ['rev-parse', 'HEAD']),
       latestTag,
       unreleasedCount: unreleasedCommits.length,
       unreleasedCommits,

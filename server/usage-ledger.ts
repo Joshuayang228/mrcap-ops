@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import type { LLMUsageReport } from 'mrcap-llm'
+import type { UsageReport } from 'mrcap-llm'
 import { z } from 'zod'
 import { DEFAULT_DATA_DIR, writeJsonAtomic } from './json-store.js'
 
@@ -9,6 +9,12 @@ const count = z.number().int().nonnegative()
 const record = z.object({
   timestamp: z.iso.datetime(),
   provider: z.string(),
+  vendor: z.enum(['DeepSeek', 'OpenAI', 'Google', 'Anthropic', '自定义服务'])
+    .or(z.literal('custom').transform(() => '自定义服务' as const)).optional(),
+  media: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('tts'), characters: count }),
+    z.object({ kind: z.literal('stt'), bytes: count }),
+  ]).optional(),
   model: z.string(),
   caller: z.string().default('未分类'),
   durationMs: count,
@@ -36,7 +42,7 @@ async function load(file: string) {
 }
 
 // 原子替换不能防止两个请求读到同一旧版本。单进程内按文件串行，失败不阻塞后续请求。
-export function appendUsage(report: LLMUsageReport, dir = DEFAULT_DATA_DIR) {
+export function appendUsage(report: UsageReport, dir = DEFAULT_DATA_DIR) {
   const file = resolve(dir, 'usage.json')
   const timestamp = new Date().toISOString()
   const tail: Promise<void> = (queues.get(file) ?? Promise.resolve()).catch(() => {}).then(async () => {
@@ -51,7 +57,7 @@ export function appendUsage(report: LLMUsageReport, dir = DEFAULT_DATA_DIR) {
 }
 
 export function observeUsage(dir: string) {
-  return (report: LLMUsageReport) => appendUsage(report, dir).catch(() => {
+  return (report: UsageReport) => appendUsage(report, dir).catch(() => {
     console.warn('本地用量写入失败，请检查账本格式和目录权限')
   })
 }

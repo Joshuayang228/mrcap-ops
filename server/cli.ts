@@ -12,6 +12,7 @@ function printHelp(): void {
   briefing                 输出全盘运营简报（官网流量 + 全仓库指标 + 版本漂移 + 告警）
   sync [--product <id>]    实时采集 GitHub 与官网指标并写入 ops.db
   products                 列出已登记产品清单
+  health                   检查中台依赖和回归证据
   drift                    检查官网版本、GitHub Release 与本地未发版提交漂移
   audit                    巡检官网本地静态资源与链接完整性
   digest                   生成每日 Markdown 运营简报
@@ -76,6 +77,8 @@ export async function runCli(argv: string[]): Promise<number> {
       if (productFlag) toolArgs = { productId: productFlag }
     } else if (command === 'products') {
       toolName = 'ops_list_products'
+    } else if (command === 'health') {
+      toolName = 'ops_platform_health'
     } else if (command === 'drift') {
       toolName = 'ops_check_drift'
     } else if (command === 'audit') {

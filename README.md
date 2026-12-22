@@ -1,5 +1,26 @@
 # mrcap-ops
 
+## 中台健康检查
+
+工作台总览和每日简报自动检查。CLI 执行 `node --import tsx server/cli.ts health --json`，MCP 使用只读工具 `ops_platform_health`。扫描登记根目录的 package.json，比较直接声明的固定版本与中台最近可达 Git 标签、已采集发布快照中较高的稳定版本。范围、分支、不可读清单单独标记。此结果不代表锁文件、实际安装版本或远端最新状态。
+
+私有工作区可新增 platform-health.json。每个项目和依赖组合一条规则。下例要求接入 UI 门禁，验收后将 commit 换为受测提交完整 SHA，并填写实际覆盖的能力和测试结果。
+
+```json
+[{
+  "project": "demo",
+  "dependency": "mrcap-ui",
+  "required": ["gate"],
+  "evidence": {
+    "commit": "0000000000000000000000000000000000000000",
+    "passed": true,
+    "capabilities": ["gate"]
+  }
+}]
+```
+
+没有 evidence 记为未验证。提交变化或工作区有改动时标记待复验。只在匹配的证据中核对所需能力，缺项表示未提供覆盖证据。请让验收流程更新此文件。扫描器不会执行消费仓库中的脚本或自动升级依赖。
+
 AI-Native 个人独立产品矩阵运营中台（MIT 开源），以单一核心内核（`ops-core`）同时驱动三大平权入口：
 
 - **可视化运营工作台**（基于 `mrcap-ui` + `mrcap-llm`）：全线产品矩阵、官网流量快照、版本漂移状态、AI 工具目录与实时运营副驾。

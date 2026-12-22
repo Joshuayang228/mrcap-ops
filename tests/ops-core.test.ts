@@ -339,13 +339,16 @@ describe('mrcap-ops 全四阶段核心能力、安全审批与 MCP 协议', () =
     expect(evaluateVersionDrift({ ...baseProduct, siteVersion: '' }, null, emptyGit).state).toBe('no_release')
   })
 
-  it('MCP Server 暴露全部 22 项统一工具并支持 CLI 零 UI 调用', async () => {
+  it('MCP Server 暴露全部 23 项统一工具并支持 CLI 零 UI 调用', async () => {
     const { dir } = makeTempWorkspace()
     const runtime = createOpsRuntime({ workspaceDir: dir })
     try {
       const listed = await handleMcpMessage(runtime, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
       const tools = (listed?.result as { tools: Array<{ name: string }> }).tools
-      expect(tools.length).toBe(22)
+      expect(tools.length).toBe(23)
+      expect(tools.some(t => t.name === 'ops_platform_health')).toBe(true)
+      const health = await invokeOpsTool(runtime, 'ops_platform_health', {}, 'cli')
+      expect(health).toMatchObject({ ok: true, data: { rows: [], invalidPolicy: false } })
       expect(tools.some((t) => t.name === 'ops_propose_site_sync')).toBe(true)
       expect(tools.some((t) => t.name === 'ops_generate_content')).toBe(true)
       expect(tools.some((t) => t.name === 'ops_propose_wishlist_route')).toBe(true)

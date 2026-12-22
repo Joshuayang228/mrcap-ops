@@ -93,6 +93,24 @@ export function OverviewTab({ briefing, syncingId, onSyncOne, onInspectProduct }
         </div>
       ) : null}
 
+      {briefing.health && <SurfaceCard className="min-w-0 p-4">
+        <details>
+          <summary className="cursor-pointer font-semibold">
+            中台健康检查 · {briefing.health.rows.length} 项依赖 · {briefing.health.behind} 项落后 · {briefing.health.gaps} 项缺口 · {briefing.health.failed} 项失败 · {briefing.health.unverified} 项待验证
+          </summary>
+          <p className="mt-2" style={{ color: 'var(--text-muted)' }}>声明版本 → 已知发布基线。回归结果仅适用于当前干净提交。</p>
+          {briefing.health.invalidPolicy && <InlineNotice tone="warning">健康规则文件无效，请检查项目与证据。</InlineNotice>}
+          {briefing.health.rows.map(row => (
+            <div className="mt-3 flex flex-wrap justify-between gap-2 break-all" key={row.project + '/' + row.dependency}>
+              <span>{row.project} · {row.dependency}</span>
+              <span className="tabular-nums">{row.current || '—'} → {row.target || '—'} · {row.state} · 回归{row.regression}</span>
+              {row.missing.length > 0 && <span>缺少 {row.missing.join('、')}</span>}
+            </div>
+          ))}
+          {briefing.health.unreadable.length > 0 && <p className="mt-3 break-all">未读取到项目清单 · {briefing.health.unreadable.join('、')}</p>}
+        </details>
+      </SurfaceCard>}
+
       {briefing.siteTrend.length >= 2 ? (
         <SurfaceCard className="space-y-3 p-4">
           <div className="flex items-center justify-between gap-2">
