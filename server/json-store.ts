@@ -1,4 +1,4 @@
-import { resolveSafeDataPath, writeJsonAtomic } from 'mrcap-data'
+import { resolveSafeDataPath, writeJsonAtomic } from 'mrcap-data/json'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { AppDataSchema, AppSettingsSchema, DEFAULT_SETTINGS, type AppData, type AppSettings } from '../shared/types.js'

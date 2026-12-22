@@ -1,4 +1,4 @@
-import { createJsonLog } from 'mrcap-data'
+import { createJsonLog } from 'mrcap-data/json'
 import { resolve } from 'node:path'
 import type { UsageReport } from 'mrcap-llm'
 import { z } from 'zod'
