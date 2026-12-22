@@ -5,6 +5,27 @@ import { expect, it } from 'vitest'
 import { ProductItemSchema } from '../shared/ops-types'
 import { checkHealth } from '../server/ops-core/platform-health'
 
+it('显式平台范围不能掩盖清单损坏、路径错误、必需依赖或重新接入', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'scope-'))
+  try {
+    const app = { product: ProductItemSchema.parse({ id: 'app', name: 'App', localPath: root }),
+      head: '', dirty: false, release: '', tag: '' }
+    await writeFile(join(root, 'platform-scopes.json'), JSON.stringify({ app: 'Android' }))
+    const scan = (localPath = root) => checkHealth(root, [{ ...app, product: { ...app.product, localPath } }])
+    expect((await scan()).outsideNode).toEqual([{ project: 'app', scope: 'Android' }])
+    expect((await scan('')).outsideNode[0].scope).toContain('未登记')
+    expect((await scan(join(root, 'missing'))).unreadable).toEqual(['app'])
+    await writeFile(join(root, 'package.json'), '{')
+    expect((await scan()).unreadable).toEqual(['app'])
+    await writeFile(join(root, 'package.json'), JSON.stringify({ dependencies: { 'mrcap-ui': '0.8.0' } }))
+    expect((await scan()).rows).toHaveLength(1)
+    await writeFile(join(root, 'platform-health.json'), JSON.stringify([{ project: 'app', dependency: 'mrcap-ui' }]))
+    expect((await scan('')).unreadable).toEqual(['app'])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('依赖按数字排序，回归证据只适用于匹配的干净提交', async () => {
   const root = await mkdtemp(join(tmpdir(), 'health-'))
   try {

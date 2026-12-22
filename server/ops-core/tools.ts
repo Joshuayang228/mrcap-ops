@@ -130,6 +130,8 @@ async function buildBriefing(runtime: OpsRuntime): Promise<OpsBriefing> {
     }
   }
 
+  if (health.unreadable.length) alerts.unshift({ level: 'warning', code: 'MANIFEST_UNREADABLE',
+    message: '未读取到项目清单 · ' + health.unreadable.join('、') })
   if (health.behind || health.failed || health.gaps || health.invalidPolicy) {
     alerts.unshift({ level: 'warning', code: 'PLATFORM_HEALTH',
       message: `中台依赖落后 ${health.behind} 项，接入缺口 ${health.gaps} 项，回归失败 ${health.failed} 项。${health.invalidPolicy ? '请检查健康规则文件。' : ''}` })
@@ -781,6 +783,7 @@ export const OPS_TOOLS: readonly OpsToolDefinition[] = [
         `- 待处理事项：版本漂移 **${b.summary.driftCount}** · 待审批提案 **${b.summary.pendingProposalCount}** · 内容草稿 **${b.summary.draftCount}** · 未处理反馈 **${b.summary.openFeedbackCount}**`,
         '',
         '## 中台健康检查',
+        ...b.health.outsideNode.map(r => `- ${r.project} · ${r.scope} · 不计入 Node 检查`),
         `- 依赖 ${b.health.rows.length} 项 · 落后 ${b.health.behind} · 接入缺口 ${b.health.gaps} · 回归失败 ${b.health.failed} · 待验证 ${b.health.unverified} · 清单不可读 ${b.health.unreadable.length}`,
         ...b.health.rows.filter(r => r.state !== '对齐' || r.regression !== '通过' || r.missing.length)
           .map(r => `- ${r.project} / ${r.dependency} · ${r.current || '—'} → ${r.target || '—'} · ${r.state} · 回归${r.regression}${r.missing.length ? ' · 缺少 ' + r.missing.join('、') : ''}`),

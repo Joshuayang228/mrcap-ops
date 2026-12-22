@@ -108,6 +108,10 @@ export function OverviewTab({ briefing, syncingId, onSyncOne, onInspectProduct }
             </div>
           ))}
           {briefing.health.unreadable.length > 0 && <p className="mt-3 break-all">未读取到项目清单 · {briefing.health.unreadable.join('、')}</p>}
+          {briefing.health.outsideNode?.length > 0 && <div className="mt-3 space-y-1 break-all" style={{ color: 'var(--text-muted)' }}>
+            <p>未纳入 Node 依赖检查（按登记类型）</p>
+            {briefing.health.outsideNode.map(item => <p key={item.project}>{item.project} · {item.scope}</p>)}
+          </div>}
         </details>
       </SurfaceCard>}
 

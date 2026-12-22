@@ -235,6 +235,7 @@ export interface CopilotAskResponse {
 export interface PlatformHealth {
   rows: Array<{ project: string; dependency: string; current: string; target: string; state: string; regression: string; missing: string[] }>
   unreadable: string[]
+  outsideNode: Array<{ project: string; scope: string }>
   invalidPolicy: boolean
   behind: number
   gaps: number

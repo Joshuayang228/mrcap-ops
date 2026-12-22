@@ -2,6 +2,8 @@
 
 ## 中台健康检查
 
+非 Node 项目可在私有工作区的 `platform-scopes.json` 登记，例如 `{"demo":"Android"}`。可选类型为 Python、Python/Tauri、Android、静态站点。只有没有直接依赖规则且根目录没有 package.json 的项目会单列为范围外。未登记本地路径会明确标注。清单损坏、已登记的路径失效仍报警，若后来加上 package.json 则自动恢复扫描。范围外不算验证通过。
+
 工作台总览和每日简报自动检查。CLI 执行 `node --import tsx server/cli.ts health --json`，MCP 使用只读工具 `ops_platform_health`。扫描登记根目录的 package.json，比较直接声明的固定版本与中台最近可达 Git 标签、已采集发布快照中较高的稳定版本。范围、分支、不可读清单单独标记。此结果不代表锁文件、实际安装版本或远端最新状态。
 
 私有工作区可新增 platform-health.json。每个项目和依赖组合一条规则。下例要求接入 UI 门禁，验收后将 commit 换为受测提交完整 SHA，并填写实际覆盖的能力和测试结果。

@@ -6,6 +6,7 @@ import { resolveWorkspacePath } from './workspace.js'
 
 const packages = ['mrcap-ui', 'mrcap-llm', 'mrcap-kit', 'mrcap-data', 'mrcap-eval', 'mrcap-ops'] as const
 const id = z.string().regex(/^[a-z0-9-]+$/)
+const scopes = z.record(id, z.enum(['Python', 'Python/Tauri', 'Android', '静态站点']))
 const policy = z.array(z.object({
   project: id, dependency: z.enum(packages),
   required: z.array(z.string().regex(/^[\w.-]{1,64}$/)).default([]),
@@ -50,12 +51,19 @@ interface Source {
 export async function checkHealth(workspace: string, sources: Source[]) {
   let rules: z.infer<typeof policy> = []
   let invalidPolicy = false
+  let platforms: z.infer<typeof scopes> = {}
+  try {
+    platforms = scopes.parse(await readJson(workspace, 'platform-scopes.json'))
+    if (Object.keys(platforms).some(key => !sources.some(s => s.product.id === key))) invalidPolicy = true
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') invalidPolicy = true
+  }
   try {
     rules = policy.parse(await readJson(workspace, 'platform-health.json'))
     if (new Set(rules.map(r => r.project + '/' + r.dependency)).size !== rules.length ||
         rules.some(r => !sources.some(s => s.product.id === r.project))) invalidPolicy = true
   } catch (err) {
-    invalidPolicy = (err as NodeJS.ErrnoException).code !== 'ENOENT'
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') invalidPolicy = true
   }
 
   const targets = new Map(packages.map(name => {
@@ -67,11 +75,20 @@ export async function checkHealth(workspace: string, sources: Source[]) {
   const results = await Promise.all(sources.map(async ({ product, head, dirty }) => {
     let deps: Record<string, string> = {}
     let readable = false
+    let scope: string | undefined
     try {
       const pkg = manifest.parse(await readJson(product.localPath, 'package.json'))
       deps = { ...pkg.peerDependencies, ...pkg.devDependencies, ...pkg.dependencies, ...pkg.optionalDependencies }
       readable = true
-    } catch { /* 未登记目录、非 Node 项目和坏文件均不推断缺失 */ }
+    } catch (err) {
+      // 仅显式登记且没有接入要求的非 Node 项目可豁免。坏清单、路径失效或权限异常仍要报警。
+      const profile = Object.hasOwn(platforms, product.id) ? platforms[product.id] : undefined
+      if (profile && !rules.some(r => r.project === product.id)) {
+        if (!product.localPath) scope = profile + ' · 未登记本地路径'
+        else if ((err as NodeJS.ErrnoException).code === 'ENOENT' &&
+          await lstat(product.localPath).then(stat => stat.isDirectory(), () => false)) scope = profile
+      }
+    }
     const rows = packages.flatMap(dependency => {
       const rule = rules.find(r => r.project === product.id && r.dependency === dependency)
       const spec = deps[dependency]
@@ -87,12 +104,13 @@ export async function checkHealth(workspace: string, sources: Source[]) {
       const regression = !evidence ? '未验证' : !fresh ? '待复验' : evidence.passed ? '通过' : '失败'
       return [{ project: product.id, dependency, current, target, state, regression, missing }]
     })
-    return { project: product.id, readable, rows }
+    return { project: product.id, readable, rows, scope }
   }))
   const rows = results.flatMap(result => result.rows)
   return {
     rows, invalidPolicy,
-    unreadable: results.filter(r => !r.readable).map(r => r.project),
+    outsideNode: results.flatMap(r => r.scope ? [{ project: r.project, scope: r.scope }] : []),
+    unreadable: results.filter(r => !r.readable && !r.scope).map(r => r.project),
     behind: rows.filter(r => r.state === '落后').length,
     gaps: rows.filter(r => r.state === '未接入' || r.missing.length).length,
     failed: rows.filter(r => r.regression === '失败').length,
