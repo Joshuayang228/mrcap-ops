@@ -1,6 +1,6 @@
 {
   "name": "mrcap-ops",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "description": "AI-Native 个人产品矩阵运营中台（可视化工作台 + MCP Server + 结构化 CLI）",
   "license": "MIT",
