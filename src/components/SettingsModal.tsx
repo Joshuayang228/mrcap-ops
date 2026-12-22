@@ -10,7 +10,7 @@ import {
   ActionButton,
   applyMrcapFontScale,
   applyMrcapTheme,
-  DESIGN_THEME_ASSETS,
+  ThemePicker,
   FormField,
   IconButton,
   InlineNotice,
@@ -271,7 +271,7 @@ export function SettingsModal({ open, onClose, onBackupImported }: SettingsModal
       open={open}
       onClose={onClose}
       ariaLabel="应用设置"
-      panelClassName="max-w-lg max-h-[86dvh] flex flex-col overflow-hidden"
+      panelClassName="foundation-compact-actions max-w-lg max-h-[86dvh] flex flex-col overflow-hidden"
     >
       <div
         className="flex items-center justify-between border-b px-5 py-4"
@@ -290,31 +290,7 @@ export function SettingsModal({ open, onClose, onBackupImported }: SettingsModal
           <div className="text-[length:var(--type-caption)] font-medium" style={{ color: 'var(--text-muted)' }}>
             外观
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            {DESIGN_THEME_ASSETS.map((item) => {
-              const active = item.id === theme
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleThemeChange(item.id)}
-                  className="flex cursor-pointer items-center gap-2.5 rounded-[var(--radius-md)] border px-3 py-2 text-left transition"
-                  style={{
-                    borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
-                    background: active ? 'var(--accent-subtle)' : 'var(--bg-primary)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <span
-                    className="h-3.5 w-3.5 shrink-0 rounded-full"
-                    style={{ background: item.representativeColor }}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate text-[length:var(--type-control)] font-medium">{item.labelZh}</span>
-                </button>
-              )
-            })}
-          </div>
+          <ThemePicker value={theme} onChange={handleThemeChange} />
           <SegmentedControl
             ariaLabel="字号大小"
             value={fontScale}

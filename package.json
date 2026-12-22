@@ -1,6 +1,6 @@
 {
   "name": "mrcap-ops",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "AI-Native 个人产品矩阵运营中台（可视化工作台 + MCP Server + 结构化 CLI）",
   "license": "MIT",
@@ -23,7 +23,7 @@
     "lucide-react": "^0.511.0",
     "mrcap-data": "github:Joshuayang228/mrcap-data#v0.3.1",
     "mrcap-llm": "github:Joshuayang228/mrcap-llm#v0.4.0",
-    "mrcap-ui": "github:Joshuayang228/mrcap-ui#v0.8.0",
+    "mrcap-ui": "github:Joshuayang228/mrcap-ui#v0.9.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^4.1.5"
