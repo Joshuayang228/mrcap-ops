@@ -1,6 +1,6 @@
 {
   "name": "mrcap-ops",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "AI-Native 个人产品矩阵运营中台（可视化工作台 + MCP Server + 结构化 CLI）",
   "license": "MIT",
@@ -13,6 +13,8 @@
     "mcp": "tsx --no-warnings=ExperimentalWarning server/mcp.ts",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
+    "settings:check": "tsx --no-warnings=ExperimentalWarning scripts/settings-source.ts check",
+    "settings:sync": "tsx --no-warnings=ExperimentalWarning scripts/settings-source.ts sync",
     "test": "vitest run",
     "test:watch": "vitest",
     "start": "tsx --no-warnings=ExperimentalWarning server/index.ts"
@@ -37,6 +39,7 @@
     "@types/react-dom": "^19.1.4",
     "@vitejs/plugin-react": "^4.5.0",
     "concurrently": "^9.1.2",
+    "mrcap-kit": "github:Joshuayang228/mrcap-kit#v0.3.0",
     "tailwindcss": "^4.1.7",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",

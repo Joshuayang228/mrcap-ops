@@ -52,6 +52,22 @@ npm run ops -- drift
 npm run ops -- tools
 ```
 
+## 设置与用量唯一维护源（`mrcap-kit/settings-source`）
+
+以下三份设置与用量文件以开发依赖 `mrcap-kit`（公开入口 `mrcap-kit/settings-source`）为唯一维护源，不应在本仓直接分叉修改：
+
+- `src/components/SettingsModal.tsx`
+- `src/components/UsagePanel.tsx`
+- `server/usage-ledger.ts`
+
+```bash
+npm run settings:check          # 只读核对三份文件与当前 mrcap-kit 是否一致（无 Git 依赖，可附加 -- --json）
+npm run settings:sync           # 显式安全同步固定三份文件（要求 Git 工作区干净，先核验全部后再写入）
+```
+
+- `npm test` 会自动校验这三份受管文件与当前安装的 `mrcap-kit` 保持一致。一致性检查本身无需 Git，完整测试套件需要 Git 在临时目录验证写入保护。
+- 同步模式默认关闭（只读优先），仅允许写入固定三份文件，拒绝覆盖未提交/未跟踪本地改动、软链接/目录连接点、非普通文件与路径越界，且任一路径核验失败即零写入。升级 `mrcap-kit` 后先保持 Git 工作区干净再执行 `npm run settings:sync`，随后跑 `npm test && npm run build`。
+
 ## 开源与私有隔离
 
 本仓库仅包含通用引擎与脱敏示例；真实的产品清单、本地仓库路径、`ops.db`、GitHub Token 与个人写作风格文件均存放于外部私有工作区。

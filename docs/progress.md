@@ -36,3 +36,7 @@
 ## 主题选择器同步
 
 设置页复用 mrcap-ui v0.9.0 的 ThemePicker。应用继续负责主题预览和保存，详版卡片按可用宽度换列。
+
+## Kit 设置与用量唯一维护源接入
+
+基于公开入口 `mrcap-kit/settings-source`（v0.3.0）接入固定三份受管文件（`src/components/SettingsModal.tsx`、`src/components/UsagePanel.tsx`、`server/usage-ledger.ts`）的一致性检查与安全同步：新增维护脚本 [scripts/settings-source.ts](../scripts/settings-source.ts) 与 `npm run settings:check` / `npm run settings:sync` 命令，并在 `npm test` 自动核验三文件一致（无 Git 依赖）。同步模式默认只读、仅写固定三文件、要求 Git 工作区干净且待更新文件已纳入 HEAD，拒绝软链接/目录连接点与非普通文件，先核验全部再原子写入；临时目录回归覆盖检查、只读默认、本地改动拦截与整批预检保护。v0.2.4 保持 UI、运行代码与三份现有文件不变。检查 Git 索引标志，拒绝覆盖标记为 assume-unchanged 或 skip-worktree 的改动文件。
